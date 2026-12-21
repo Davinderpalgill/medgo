@@ -1,0 +1,49 @@
+# MedGO: docker compose up -d --build   (copy .env.example to .env first)
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: medgo
+      POSTGRES_USER: medgo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U medgo -d medgo"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://medgo:${POSTGRES_PASSWORD}@db:5432/medgo
+      REDIS_URL: redis://redis:6379/0
+      DJANGO_BEHIND_PROXY: "1"
+      # Photos/voice notes: nginx serves them from the shared volume. Ignored when S3 is configured.
+      MEDIA_ACCEL_PREFIX: /protected-media/
+    volumes:
+      - media:/data/media
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-80}:80"
+    volumes:
+      - media:/media:ro
+    depends_on:
+      - backend
+
+volumes:
+  dbdata:
+  media:
